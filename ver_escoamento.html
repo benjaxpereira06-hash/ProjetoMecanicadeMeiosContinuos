@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="pt-PT">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visualizador de escoamentos</title>
+<!-- Derivado de ver_placa.html e ver_esfera.html. Lê os MAT de placa.c, esfera.c,
+     placa_50x25.c e esfera_50x25.c (512 x 512 ou 1024 x 512). Funciona sem servidor. -->
+<style>
+  :root { color-scheme: light; font: 16px/1.45 Inter, "Segoe UI", sans-serif; color: #142e3e; background: #f4f6f7 }
+  * { box-sizing: border-box }
+  body { margin: 0 auto; max-width: 1180px; padding: clamp(16px, 3vw, 32px) }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 18px }
+  h1 { font-size: clamp(1.6rem, 4.5vw, 2.1rem); letter-spacing: -.04em; line-height: 1.1; margin: 0 0 5px; font-weight: 650 }
+  p { margin: 0; color: #466071 }
+  .pick, button { border: 1px solid #204b5c; border-radius: 7px; background: #204b5c; color: white; padding: 8px 14px; font: inherit; font-weight: 600; cursor: pointer }
+  .pick:hover, button:hover { background: #133849 }
+  button.light { background: white; color: #204b5c }
+  button.light:hover { background: #e8eff2 }
+  .pick { position: relative }
+  .pick input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; cursor: pointer }
+  .pick:focus-within, button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #db8334; outline-offset: 3px }
+  #notice { padding: 18px; background: white; border: 1px solid #cdd9dd; border-radius: 9px }
+  #viewer { padding: clamp(12px, 2.5vw, 22px); border: 1px solid #cdd9dd; border-radius: 10px; background: white }
+  .row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px }
+  .details, .legend { font-size: .88rem; color: #456070 }
+  #t { font: 600 1.05rem/1.4 ui-monospace, Consolas, monospace; color: #142e3e }
+  #port { overflow: auto; width: 100%; max-height: max(540px, 68vh); margin: 12px 0; background: #e8edef; border: 1px solid #aebfc5; overscroll-behavior: contain }
+  #grid { position: relative; margin: 0 auto }
+  #plot { display: block; width: 100%; height: 100%; image-rendering: pixelated; image-rendering: crisp-edges; cursor: crosshair }
+  #arrows { position: absolute; pointer-events: none; left: 0; top: 0 }
+  .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-top: 10px; font-size: .92rem }
+  .tools label { display: inline-flex; align-items: center; gap: 6px }
+  select, input[type=number] { font: inherit; color: #142e3e; padding: 3px }
+  input[type=number] { width: 7.5em }
+  #limitLog { width: 140px } #gamma { width: 110px }
+  #probe { display: block; min-height: 1.6em; margin-top: 9px; font: .86rem/1.5 Consolas, monospace; white-space: pre-wrap }
+  #scaleBar { width: 80px; height: 9px; border: 1px solid #aebbc1 }
+  #pointer { position: absolute; pointer-events: none; border: 1px solid white; outline: 1px solid #15242b }
+  #viewer:fullscreen { overflow: auto }
+  #viewer:fullscreen #port { max-height: max(540px, 76vh) }
+  #expand { font-size: .85rem; padding: 4px 10px; margin-left: auto }
+  .legend { justify-content: center; gap: 8px 18px }
+  .legend span { display: inline-flex; align-items: center; gap: 6px }
+  .swatch { width: .75rem; height: .75rem; background: #292929 }
+  .swatch.round { border-radius: 50% }
+  input { accent-color: #204b5c }
+  .controls { display: flex; align-items: center; gap: 10px; margin-top: 16px; border-top: 1px solid #e3e9ec; padding-top: 14px; flex-wrap: wrap }
+  .controls button { min-width: 44px; padding: 7px 11px }
+  #seek { min-width: 120px; flex: 1 }
+  #play { min-width: 106px }
+  #frame { font-variant-numeric: tabular-nums; font-size: .85rem; white-space: nowrap; color: #456070 }
+  [hidden] { display: none !important }
+</style>
+<header>
+  <div><h1>Escoamentos: placa e disco</h1><p>Uma amostra por célula · ficheiros de 512 × 512 e de 1024 × 512</p></div>
+  <label class="pick">Abrir ficheiro .mat<input id="file" type="file" accept=".mat" aria-label="Abrir ficheiro MAT"></label>
+</header>
+<main>
+  <p id="notice" role="status">Seleciona um ficheiro <strong>.mat</strong> gravado por placa.c, esfera.c, placa_50x25.c ou esfera_50x25.c.</p>
+  <section id="viewer" aria-label="Animação da simulação" hidden>
+    <div class="row details"><span id="domain"></span><output id="t"></output></div>
+    <div class="tools">
+      <label>Campo <select id="field">
+        <option value="dye">Corante</option>
+        <option value="vort">Vorticidade ω = ∂v/∂x − ∂u/∂y</option>
+        <option value="speed">Módulo da velocidade</option>
+        <option value="u">Velocidade horizontal (u)</option>
+        <option value="v">Velocidade vertical (v)</option>
+        <option value="spin">Rotação local (λci)</option>
+      </select></label>
+      <label>Reprodução <select id="rate"><option value=".25">0,25×</option><option value=".5">0,5×</option><option value="1" selected>1×</option></select></label>
+      <label>Zoom <select id="zoom"><option value="1">1× · nativo</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option></select></label>
+      <label><input id="vectors" type="checkbox">Direção em cada célula (8×)</label>
+      <button type="button" id="expand" class="light">Ecrã inteiro</button>
+    </div>
+    <div class="tools">
+      <label>Limite da escala <input id="limit" type="number" min="0" step="any" aria-label="Valor no extremo da escala de cores"></label>
+      <input id="limitLog" type="range" min="-3" max="3" step="0.01" value="0" aria-label="Ajuste logarítmico do limite">
+      <label>Contraste γ <input id="gamma" type="range" min="0.2" max="2" step="0.05" value="1"><output id="gammaOut">1,00</output></label>
+      <button type="button" id="auto" class="light" title="Usa o percentil 99 de |valor| na água neste instante">Auto (p99)</button>
+      <button type="button" id="resetScale" class="light">Repor escala</button>
+    </div>
+    <div id="port" tabindex="0" aria-label="Malha. Usa as barras de deslocamento quando ampliada."><div id="grid">
+      <canvas id="plot" width="512" height="512" aria-label="Malha completa, uma amostra por célula"></canvas><canvas id="arrows" hidden></canvas><span id="pointer" hidden></span>
+    </div></div>
+    <div class="row legend"><span id="low"></span><i id="scaleBar"></i><span id="high"></span><span><i class="swatch" id="swatch"></i><span id="solidName">Sólido</span></span></div>
+    <output id="probe">Clica numa célula para consultar corante, velocidade e vorticidade.</output>
+    <div class="controls">
+      <button id="restart" type="button" class="light" title="Reiniciar (Home)" aria-label="Reiniciar">⏮</button>
+      <button id="prev" type="button" class="light" title="Imagem anterior (←)" aria-label="Imagem anterior">◀</button>
+      <button id="play" type="button">Reproduzir</button>
+      <button id="next" type="button" class="light" title="Imagem seguinte (→)" aria-label="Imagem seguinte">▶</button>
+      <input id="seek" type="range" min="1" max="300" value="1" step="1" aria-label="Instante da simulação">
+      <output id="frame"></output>
+    </div>
+  </section>
+</main>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const plot = el("plot");
+const ctx = plot.getContext("2d", {alpha: false});
+const align8 = n => 8 * Math.ceil(n / 8);
+const decoder = new TextDecoder("ascii");
+const format = (x, digits) => x.toFixed(digits).replace(".", ",");
+const raw = v => String(v).replace(".", ",");
+function check(condition, message) { if (!condition) throw new Error(message); }
+
+// Os programas em C escrevem matrizes MAT v5, sem compressão, em little-endian:
+// "animar" (texto), "info" (7 x imagens, double), F001..Fnnn (nx x ny x 3, double),
+// depois Uxnnn/Vynnn (faces) e "balanco". Fnnn(i,j,c) em ordem de colunas:
+// índice (i-1) + nx*(j-1) + nx*ny*c, com c = 0 (u), 1 (v), 2 (corante).
+// Lemos só os cabeçalhos para construir o índice. Cada instante é lido a pedido.
+function tag(view, at) {
+  check(at + 8 <= view.byteLength, "Cabeçalho de matriz incompleto.");
+  const type = view.getUint16(at, true), small = view.getUint16(at + 2, true);
+  if (small) {
+    check(small <= 4, "Elemento MAT inválido.");
+    return {type, bytes: small, data: at + 4, next: at + 8};
+  }
+  const bytes = view.getUint32(at + 4, true);
+  return {type, bytes, data: at + 8, next: at + 8 + align8(bytes)};
+}
+async function indexFile(file) {
+  const header = new Uint8Array(await file.slice(0, 128).arrayBuffer());
+  check(header.length === 128 && header[126] === 73 && header[127] === 77,
+        "Seleciona um ficheiro .mat produzido pelos programas em C.");
+  const title = decoder.decode(header.subarray(0, 116));
+  let kind = /esfera|disco/i.test(title) ? "disk" : (/placa|pluma|barreira/i.test(title) ? "plate" : null);
+  const fixedBarrier = /pluma|barreira/i.test(title);
+  const frames = new Map();
+  let info, count, nx = 0, ny = 0, rects = null;
+  for (let at = 128; at < file.size;) {
+    const block = await file.slice(at, at + 256).arrayBuffer();
+    const view = new DataView(block);
+    const top = tag(view, 0);
+    check(top.type === 14 && top.bytes > 0 && at + top.next <= file.size,
+          "Matriz incompleta ou formato diferente do usado pelos programas em C.");
+    const flags = tag(view, top.data), dims = tag(view, flags.next);
+    check(dims.type === 5 && (dims.bytes === 8 || dims.bytes === 12),
+          "Dimensões inesperadas no ficheiro.");
+    const nameTag = tag(view, dims.next), data = tag(view, nameTag.next);
+    check(nameTag.type === 1 && nameTag.data + nameTag.bytes <= block.byteLength &&
+          data.data + data.bytes <= top.data + top.bytes, "Cabeçalho MAT inválido.");
+    const name = decoder.decode(new Uint8Array(block, nameTag.data, nameTag.bytes));
+    const rows = view.getInt32(dims.data, true), cols = view.getInt32(dims.data + 4, true);
+    const offset = at + data.data;
+    if (name === "info") {
+      check(data.type === 9 && rows === 7 && cols > 0 && data.bytes === 8 * rows * cols,
+            "Metadados de tempo e posição inválidos.");
+      info = new Float64Array(await file.slice(offset, offset + data.bytes).arrayBuffer());
+      count = cols;
+    } else if (/^F\d+$/.test(name)) {
+      const number = Number(name.slice(1));
+      check(data.type === 9 && dims.bytes === 12 && view.getInt32(dims.data + 8, true) === 3 &&
+            rows > 0 && cols > 0 && data.bytes === 24 * rows * cols &&
+            (!nx || (nx === rows && ny === cols)) && !frames.has(number),
+            "Campo de velocidade ou de corante inválido.");
+      nx = rows; ny = cols;
+      frames.set(number, offset);
+    } else if (name === "barreiras") {
+      // Pluma pelo buraco: uma linha [x0 x1 y0 y1] por barreira (ordem de colunas).
+      check(data.type === 9 && cols === 4 && rows > 0 && data.bytes === 8 * rows * cols,
+            "Variável barreiras inválida.");
+      const m = new Float64Array(await file.slice(offset, offset + data.bytes).arrayBuffer());
+      rects = [];
+      for (let r = 0; r < rows; r++) rects.push([m[r], m[r + rows], m[r + 2 * rows], m[r + 3 * rows]]);
+    }
+    at += top.next;
+  }
+  check(info && nx && frames.size === count, "Faltam instantes ou metadados no ficheiro.");
+  const offsets = [];
+  let square = true;
+  for (let i = 0; i < count; i++) {
+    check(frames.has(i + 1), "Falta a imagem " + (i + 1) + ".");
+    const [time, x0, x1, y0, y1, , length] = info.subarray(7 * i, 7 * i + 7);
+    check(Number.isFinite(time) && (i === 0 || time > info[7 * (i - 1)]) &&
+          Number.isFinite(length) && length > 0 && [x0,x1,y0,y1].every(Number.isInteger) &&
+          x0 >= 1 && x0 <= x1 && x1 <= nx && y0 >= 1 && y0 <= y1 && y1 <= ny,
+          "Metadados inválidos na imagem " + (i + 1) + ".");
+    if (x1 - x0 !== y1 - y0) square = false;
+    offsets.push(frames.get(i + 1));
+  }
+  if (!kind) kind = square ? "disk" : "plate";
+  if (rects) {
+    check(rects.every(([x0, x1, y0, y1]) => [x0, x1, y0, y1].every(Number.isInteger) &&
+          x0 >= 1 && x0 <= x1 && x1 <= nx && y0 >= 1 && y0 <= y1 && y1 <= ny),
+          "Retângulos das barreiras fora da malha.");
+    kind = "rects";
+  }
+  check(kind !== "disk" || square, "O ficheiro indica um disco, mas a caixa do obstáculo não é quadrada.");
+  // Lado da célula: info(7) é o comprimento horizontal da caixa (10 cm ou 50 cm).
+  const h = info[6] / nx;
+  let umax = 0;
+  for (let i = 0; i < count; i++) umax = Math.max(umax, Math.abs(info[7 * i + 5]));
+  const solidName = kind === "disk" ? "disco" : (fixedBarrier ? "barreira" : "placa");
+  return {file, nx, ny, h, offsets, info, count, kind, rects, umax, solidName, scaleFromData: !(umax > 0)};
+}
+
+function pack(r,g,b) { return (255<<24) | (b<<16) | (g<<8) | r; }
+function gradient(left,right,count) {
+  return Uint32Array.from({length:count},(_,i)=>pack(...left.map((v,c)=>Math.round(v+(right[c]-v)*i/(count-1)))));
+}
+const paper=[251,251,247], hot=gradient(paper,[194,75,35],1025), cold=gradient(paper,[41,105,168],1025);
+const blue=gradient([255,255,255],[31,82,173],1025), solidColor=pack(41,41,41);
+// unidades, se o campo é assinado e valor de referência da escala
+const fields={
+  dye:   {unit:"",     signed:false, low:"0",  name:"concentração"},
+  vort:  {unit:" s⁻¹", signed:true,  low:"",   neg:"horário", pos:"anti-horário"},
+  spin:  {unit:" s⁻¹", signed:true,  low:"",   neg:"horário", pos:"anti-horário"},
+  speed: {unit:" m/s", signed:false, low:"0"},
+  u:     {unit:" m/s", signed:true},
+  v:     {unit:" m/s", signed:true}
+};
+const scale = {};          // por campo: {def, limit}
+let gamma = 1;
+
+// Máscara do sólido com o mesmo teste dos centros das células que no C.
+// Placa: retângulo inteiro. Disco: (2i-x0-x1)^2 + (2j-y0-y1)^2 <= D^2, em meias células.
+function updateMask(mask, movie, frameInfo) {
+  const {nx, kind} = movie;
+  const [, x0, x1, y0, y1] = frameInfo;
+  mask.fill(0);
+  if (kind === "rects") {
+    for (const [a0, a1, b0, b1] of movie.rects)
+      for (let j = b0; j <= b1; j++) mask.fill(1, (j - 1) * nx + a0 - 1, (j - 1) * nx + a1);
+    return;
+  }
+  if (kind === "plate") {
+    for (let j = y0; j <= y1; j++) mask.fill(1, (j - 1) * nx + x0 - 1, (j - 1) * nx + x1);
+    return;
+  }
+  const diameter = x1 - x0 + 1, squaredDiameter = diameter * diameter;
+  for (let j = y0; j <= y1; j++) {
+    const dy = 2 * j - y0 - y1, row = (j - 1) * nx;
+    for (let i = x0; i <= x1; i++) {
+      const dx = 2 * i - x0 - x1;
+      if (dx * dx + dy * dy <= squaredDiameter) mask[row + i - 1] = 1;
+    }
+  }
+}
+
+let movie=null,image,pixels,solidMask,derived,derivedMode=null,values=null,index=-1,selected=null,cellSize=1;
+const port=el("port"),grid=el("grid"),arrows=el("arrows");
+
+// Derivadas com o lado físico da célula h: centradas quando os dois vizinhos
+// são água, unilaterais quando só um é água, zero quando nenhum é.
+function gradientsAt(i, j) {
+  const {nx, ny, h} = movie, plane = nx * ny, q = (j - 1) * nx + i - 1, invH = 1 / h;
+  const m = solidMask, d = values;
+  const west=i>1&&!m[q-1], east=i<nx&&!m[q+1], south=j>1&&!m[q-nx], north=j<ny&&!m[q+nx];
+  function delta(p, step, back, forward) {
+    if (back && forward) return (d[p+step]-d[p-step])*.5*invH;
+    if (forward) return (d[p+step]-d[p])*invH;
+    if (back) return (d[p]-d[p-step])*invH;
+    return 0;
+  }
+  return {ux: delta(q,1,west,east), uy: delta(q,nx,south,north),
+          vx: delta(q+plane,1,west,east), vy: delta(q+plane,nx,south,north)};
+}
+function vorticityAt(i, j) { const g = gradientsAt(i, j); return g.vx - g.uy; }
+// Intensidade de rotação: parte imaginária dos valores próprios de grad(u),
+// com o sinal de ω (o campo "Rotação local" dos visualizadores anteriores).
+function spinAt(i, j) {
+  const g = gradientsAt(i, j);
+  const w2 = -.25 * (g.ux - g.vy) * (g.ux - g.vy) - g.uy * g.vx;
+  return w2 > 0 ? Math.sign(g.vx - g.uy) * Math.sqrt(w2) : 0;
+}
+// Um único buffer Float32 é reutilizado para o campo derivado do instante atual.
+function computeDerived(mode) {
+  const {nx, ny} = movie, plane = nx * ny;
+  for (let j = 1; j <= ny; j++) for (let i = 1; i <= nx; i++) {
+    const q = (j - 1) * nx + i - 1;
+    if (solidMask[q]) { derived[q] = 0; continue; }
+    if (mode === "vort") derived[q] = vorticityAt(i, j);
+    else if (mode === "spin") derived[q] = spinAt(i, j);
+    else if (mode === "speed") derived[q] = Math.hypot(values[q], values[plane + q]);
+    else if (mode === "u") derived[q] = values[q];
+    else if (mode === "v") derived[q] = values[plane + q];
+    else derived[q] = values[2 * plane + q];
+  }
+  derivedMode = mode;
+}
+function paintGrid(mode) {
+  const {nx, ny} = movie, limit = scale[mode].limit, signed = fields[mode].signed;
+  const g = gamma, inv = limit > 0 ? 1 / limit : 0;
+  for (let j = 1; j <= ny; j++) {
+    let dest = (ny - j) * nx;
+    for (let i = 1; i <= nx; i++, dest++) {
+      const q = (j - 1) * nx + i - 1;
+      if (solidMask[q]) { pixels[dest] = solidColor; continue; }
+      const value = derived[q];
+      let s = Math.min(1, Math.abs(value) * inv);
+      if (g !== 1) s = Math.pow(s, g);
+      const palette = signed ? (value < 0 ? cold : hot) : blue;
+      pixels[dest] = palette[Math.round(1024 * s)];
+    }
+  }
+}
+function niceNumber(x) {
+  if (!(x > 0)) return 0;
+  const p = Math.pow(10, Math.floor(Math.log10(x)) - 1);
+  return Math.round(x / p) * p;
+}
+function setDefaults(source) {
+  const uref = source.umax > 0 ? source.umax : 0.02;
+  // Escala de referência do escoamento: vorticidade ~ U/(lado de 10 células).
+  const wref = niceNumber(uref / (10 * source.h));
+  const defs = {dye: 1, vort: wref, spin: niceNumber(wref / 4), speed: niceNumber(2 * uref), u: niceNumber(2 * uref), v: niceNumber(uref)};
+  for (const k in defs) scale[k] = {def: defs[k], limit: defs[k]};
+}
+function fmtLimit(x) { return raw(Number(x.toPrecision(3))); }
+function legend() {
+  const mode = el("field").value, f = fields[mode], L = scale[mode] ? scale[mode].limit : 1;
+  if (f.signed) {
+    el("low").textContent = "≤ −" + fmtLimit(L) + f.unit + (f.neg ? " · " + f.neg : "");
+    el("high").textContent = "≥ +" + fmtLimit(L) + f.unit + (f.pos ? " · " + f.pos : "");
+    el("scaleBar").style.background = "linear-gradient(to right,#2969a8,#fbfbf7,#c24b23)";
+  } else {
+    el("low").textContent = "0";
+    el("high").textContent = "≥ " + fmtLimit(L) + f.unit + (f.name ? " · " + f.name : "");
+    el("scaleBar").style.background = "linear-gradient(to right,white,#1f52ad)";
+  }
+}
+function syncScaleInputs() {
+  const s = scale[el("field").value];
+  if (!s) return;
+  el("limit").value = Number(s.limit.toPrecision(4));
+  el("limitLog").value = s.def > 0 && s.limit > 0 ? Math.max(-3, Math.min(3, Math.log10(s.limit / s.def))) : 0;
+  legend();
+}
+function inspect(){
+  const marker=el("pointer");marker.hidden=!selected||!values;
+  if(marker.hidden){el("probe").textContent="Clica numa célula para consultar corante, velocidade e vorticidade.";return;}
+  const {nx,ny,h,kind}=movie,{i,j}=selected,q=(j-1)*nx+i-1,plane=nx*ny;
+  marker.style.cssText="left:"+(i-1)*cellSize+"px;top:"+(ny-j)*cellSize+"px;width:"+cellSize+"px;height:"+cellSize+"px";
+  const isSolid=solidMask[q];
+  const u=values[q],v=values[plane+q],d=values[2*plane+q];
+  const where="x = "+format(100*(i-.5)*h,3)+" cm, y = "+format(100*(j-.5)*h,3)+" cm";
+  let text="("+i+", "+j+") · "+where+" · "+(isSolid?movie.solidName:"água")+
+    "\nd = "+raw(d)+" · u = "+raw(u)+" m/s · v = "+raw(v)+" m/s · |V| = "+raw(Math.hypot(u,v))+" m/s";
+  if(!isSolid) text+="\nω = ∂v/∂x − ∂u/∂y = "+raw(vorticityAt(i,j))+" s⁻¹";
+  el("probe").textContent=text;
+}
+function overlay(){
+  arrows.hidden=!el("vectors").checked||!values;
+  if(arrows.hidden)return;
+  const {nx,ny}=movie;
+  const pr=port.getBoundingClientRect(), gr=grid.getBoundingClientRect();
+  const left=Math.max(0,pr.left+port.clientLeft-gr.left),top=Math.max(0,pr.top+port.clientTop-gr.top);
+  const gx=Math.max(0,Math.floor(left/cellSize)),gy=Math.max(0,Math.floor(top/cellSize));
+  const cols=Math.min(nx-gx,Math.ceil(port.clientWidth/cellSize)+1),rows=Math.min(ny-gy,Math.ceil(port.clientHeight/cellSize)+1);
+  if(cols<1||rows<1)return;
+  const w=cols*cellSize,hh=rows*cellSize;
+  if(arrows.width!==w)arrows.width=w;if(arrows.height!==hh)arrows.height=hh;
+  arrows.style.left=gx*cellSize+"px";arrows.style.top=gy*cellSize+"px";
+  const c=arrows.getContext("2d");c.clearRect(0,0,w,hh);c.lineWidth=1;c.strokeStyle="#112b38";c.beginPath();
+  // Uma seta de direção por célula fluida com velocidade diferente de zero.
+  for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
+    const i=gx+col+1,j=ny-gy-row,q=(j-1)*nx+i-1;
+    if(solidMask[q])continue;
+    const u=values[q],v=values[nx*ny+q],len=Math.hypot(u,v);if(!len)continue;
+    const dx=.36*cellSize*u/len,dy=-.36*cellSize*v/len,x=(col+.5)*cellSize,y=(row+.5)*cellSize;
+    c.moveTo(x-dx,y-dy);c.lineTo(x+dx,y+dy);c.lineTo(x+.35*dx-.38*dy,y+.35*dy+.38*dx);
+    c.moveTo(x+dx,y+dy);c.lineTo(x+.35*dx+.38*dy,y+.35*dy-.38*dx);
+  }
+  c.stroke();
+}
+// Cada célula ocupa cellSize x cellSize píxeis CSS: a proporção da caixa
+// (1:1 ou 2:1) e a forma circular do disco são preservadas.
+function resizeGrid(){
+  if(!movie)return;
+  const old=cellSize,{nx,ny}=movie;
+  const centerX=selected?selected.i-.5:(port.scrollLeft+Math.min(nx*old,port.clientWidth)/2)/old;
+  const centerY=selected?ny-selected.j+.5:(port.scrollTop+Math.min(ny*old,port.clientHeight)/2)/old;
+  cellSize=Number(el("zoom").value);
+  grid.style.width=(cellSize*nx)+"px"; grid.style.height=(cellSize*ny)+"px";
+  port.scrollLeft=centerX*cellSize-port.clientWidth/2;port.scrollTop=centerY*cellSize-port.clientHeight/2;
+  if(cellSize<8)el("vectors").checked=false;
+  overlay();inspect();
+}
+function draw(){
+  const {info}=movie,m=info.subarray(7*index,7*index+7),mode=el("field").value;
+  if(derivedMode!==mode) computeDerived(mode);
+  paintGrid(mode);ctx.putImageData(image,0,0);
+  el("seek").value=index+1;el("t").textContent="t = "+format(m[0],3)+" s";
+  el("frame").textContent=(index+1)+" / "+movie.count;overlay();inspect();
+}
+plot.addEventListener("click",e=>{
+  if(!values)return;
+  const r=plot.getBoundingClientRect(),{nx,ny}=movie;
+  selected={i:1+Math.min(nx-1,Math.max(0,Math.floor((e.clientX-r.left)*nx/r.width))),
+    j:ny-Math.min(ny-1,Math.max(0,Math.floor((e.clientY-r.top)*ny/r.height)))};
+  inspect();
+});
+el("zoom").addEventListener("change",resizeGrid);
+el("vectors").addEventListener("change",()=>{
+  if(el("vectors").checked&&cellSize<8){el("zoom").value="8";resizeGrid();}else overlay();
+});
+el("field").addEventListener("change",()=>{derivedMode=null;syncScaleInputs();if(values)draw();});
+el("limit").addEventListener("change",()=>{
+  const s=scale[el("field").value],x=Number(el("limit").value);
+  if(!s||!(x>0)){syncScaleInputs();return;}
+  s.limit=x;syncScaleInputs();if(values)draw();
+});
+el("limitLog").addEventListener("input",()=>{
+  const s=scale[el("field").value];if(!s)return;
+  s.limit=s.def*Math.pow(10,Number(el("limitLog").value));
+  el("limit").value=Number(s.limit.toPrecision(4));legend();if(values)draw();
+});
+el("gamma").addEventListener("input",()=>{
+  gamma=Number(el("gamma").value);el("gammaOut").textContent=format(gamma,2);if(values)draw();
+});
+el("auto").addEventListener("click",()=>{
+  if(!values)return;
+  const mode=el("field").value,s=scale[mode];
+  if(derivedMode!==mode)computeDerived(mode);
+  const sample=new Float32Array(derived.length);let n=0;
+  for(let q=0;q<derived.length;q++)if(!solidMask[q])sample[n++]=Math.abs(derived[q]);
+  const part=sample.subarray(0,n).sort(),p=part[Math.min(n-1,Math.floor(.99*n))];
+  if(p>0){s.limit=p;syncScaleInputs();draw();}
+});
+el("resetScale").addEventListener("click",()=>{
+  const s=scale[el("field").value];if(s)s.limit=s.def;
+  gamma=1;el("gamma").value=1;el("gammaOut").textContent="1,00";
+  syncScaleInputs();if(values)draw();
+});
+port.addEventListener("scroll",overlay,{passive:true});window.addEventListener("resize",overlay);
+el("expand").addEventListener("click",async()=>{
+  try{if(document.fullscreenElement)await document.exitFullscreen();else await el("viewer").requestFullscreen();}
+  catch{el("expand").hidden=true;}
+});
+document.addEventListener("fullscreenchange",()=>{el("expand").textContent=document.fullscreenElement?"Sair do ecrã inteiro":"Ecrã inteiro";overlay();});
+legend();
+
+let playing = false, timer, reading = false, pending = null, generation = 0;
+function pause() {
+  playing = false;
+  clearTimeout(timer);
+  el("play").textContent = "Reproduzir";
+}
+function showError(err) {
+  pause(); pending = null; movie = null; values = null;
+  el("viewer").hidden = true;
+  el("notice").hidden = false;
+  el("notice").textContent = err.message || "A leitura do ficheiro falhou.";
+}
+// Só um instante está em memória de cada vez. Enquanto há uma leitura em curso,
+// arrastar o cursor conserva só o último pedido.
+async function requestFrame(i) {
+  pending = i;
+  if (reading) return;
+  reading = true;
+  try {
+    while (pending !== null && movie) {
+      const wanted = pending, source = movie, start = performance.now();
+      pending = null;
+      const offset = source.offsets[wanted], bytes = 24 * source.nx * source.ny;
+      let buffer;
+      try { buffer = await source.file.slice(offset, offset + bytes).arrayBuffer(); }
+      catch (err) { if (source === movie) throw err; else continue; }
+      if (source !== movie || pending !== null) continue;
+      check(buffer.byteLength === bytes, "A imagem está incompleta.");
+      values = new Float64Array(buffer); index = wanted; derivedMode = null;
+      updateMask(solidMask, source, source.info.subarray(7 * wanted, 7 * wanted + 7));
+      // Sem velocidade do sólido no ficheiro (barreira fixa da pluma): a escala
+      // inicial usa a maior velocidade na água no primeiro instante lido.
+      if (source.scaleFromData) {
+        const plane = source.nx * source.ny;
+        let vmax = 0;
+        for (let q = 0; q < plane; q++) if (!solidMask[q]) vmax = Math.max(vmax, Math.hypot(values[q], values[plane + q]));
+        if (vmax > 0) { source.umax = vmax; setDefaults(source); syncScaleInputs(); source.scaleFromData = false; }
+      }
+      draw();
+      if (playing && index + 1 < source.count) {
+        const dt = 1000 * (source.info[7 * (index + 1)] - source.info[7 * index]) / Number(el("rate").value);
+        timer = setTimeout(() => requestFrame(wanted + 1), Math.max(0, dt - (performance.now() - start)));
+      } else { pause(); }
+    }
+  } catch (err) { showError(err); }
+  finally { reading = false; }
+}
+function play() {
+  if (!movie) return;
+  playing = true;
+  el("play").textContent = "Pausar";
+  requestFrame(index + 1 < movie.count ? index + 1 : 0);
+}
+function step(delta) {
+  if (!movie) return;
+  pause();
+  requestFrame(Math.max(0, Math.min(movie.count - 1, index + delta)));
+}
+function restart() {
+  if (!movie) return;
+  clearTimeout(timer);
+  requestFrame(0);
+}
+el("file").addEventListener("change", async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  event.target.value = "";
+  const token = ++generation;
+  pause(); pending = null; movie = null; values = null; index = -1;
+  el("viewer").hidden = true; el("notice").hidden = false;
+  el("notice").textContent = "A ler o índice de " + file.name + "…";
+  try {
+    const source = await indexFile(file);
+    if (token !== generation) return;
+    check(ctx, "Este navegador não disponibiliza um canvas 2D.");
+    movie = source;
+    const {nx, ny} = source;
+    plot.width = nx; plot.height = ny;
+    solidMask = new Uint8Array(nx * ny);
+    derived = new Float32Array(nx * ny); derivedMode = null;
+    image = ctx.createImageData(nx, ny); pixels = new Uint32Array(image.data.buffer);
+    setDefaults(source); syncScaleInputs();
+    el("seek").max = source.count; el("seek").value = 1;
+    el("swatch").classList.toggle("round", source.kind === "disk");
+    el("solidName").textContent = source.solidName.charAt(0).toUpperCase() + source.solidName.slice(1);
+    const lx = format(100 * source.h * nx, 1), ly = format(100 * source.h * ny, 1);
+    el("domain").textContent = file.name + " · " + lx + " × " + ly + " cm · " + nx + " × " + ny +
+      " células de " + format(1000 * source.h, 4) + " mm · " + source.solidName;
+    el("notice").hidden = true; el("viewer").hidden = false; selected = null; el("zoom").value = "1"; resizeGrid(); play();
+  } catch (err) { if (token === generation) showError(err); }
+});
+el("play").addEventListener("click", () => playing ? pause() : play());
+el("prev").addEventListener("click", () => step(-1));
+el("next").addEventListener("click", () => step(1));
+el("restart").addEventListener("click", restart);
+el("seek").addEventListener("input", event => { pause(); requestFrame(Number(event.target.value) - 1); });
+document.addEventListener("keydown", e => {
+  if (!movie || e.target.closest("input,select,textarea,button")) return;
+  if (e.key === " ") { e.preventDefault(); playing ? pause() : play(); }
+  else if (e.key === "ArrowRight") { e.preventDefault(); step(1); }
+  else if (e.key === "ArrowLeft") { e.preventDefault(); step(-1); }
+  else if (e.key === "Home") { e.preventDefault(); restart(); }
+});
+document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); });
+</script>
+</html>
